@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IRS Fleet Resale & Asset Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    .class-pill.active { background-color: #0f172a; color: #ffffff; border-color: #0f172a; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+
+  <!-- Optional Passcode Gate (matches existing IRS-Plate-Tracker pattern) -->
+  <div id="authGate" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/95 px-4">
+    <div class="bg-white rounded-2xl shadow-2xl p-8 max-w-sm w-full border border-slate-200">
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-lg">IRS</div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900">Fleet Asset Dashboard</h1>
+          <p class="text-xs text-slate-500">Read-Only Resale & Payoff Tracker</p>
+        </div>
+      </div>
+      <label class="block text-xs font-medium text-slate-600 mb-1.5" for="passInput">Team Passcode</label>
+      <input id="passInput" type="password" placeholder="Enter passcode" class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 mb-3" />
+      <button onclick="unlockApp()" class="w-full py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold transition">Access Dashboard</button>
+      <p id="authErr" class="text-xs text-rose-600 mt-2 hidden">Incorrect passcode. Please try again.</p>
+    </div>
+  </div>
+
+  <!-- Main App -->
+  <div id="mainApp" class="hidden max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- Top Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-900 text-white">IRS Fleet</span>
+          <span id="dataSourceBadge" class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">Snapshot: 107 Vehicles</span>
+        </div>
+        <h1 class="text-2xl font-bold text-slate-900 mt-1.5">Fleet Resale & Payoff Dashboard</h1>
+        <p class="text-sm text-slate-500">Projected payoff (36 mos), Clear-to-Sell date (39 mos), Asking (50%), and Basement (40%–45%).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="refreshLiveSheet()" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Refresh Live Sheet</button>
+        <button onclick="exportCSV()" class="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-white transition">Export Filtered CSV</button>
+      </div>
+    </div>
+
+    <!-- KPI Cards (Clickable Status Filters) -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <button type="button" onclick="filterByCard('ACTIVE_ALL')" id="card-ACTIVE_ALL" class="kpi-card text-left bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:shadow-md hover:border-slate-400 transition cursor-pointer focus:outline-none">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wide">Active Fleet Shown</p>
+        <p id="kpiTotal" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+        <p id="kpiCostTotal" class="text-xs text-slate-500 mt-1">Total Cost: $0</p>
+      </button>
+      <button type="button" onclick="filterByCard('Clear to Sell')" id="card-Clear to Sell" class="kpi-card text-left bg-white p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 shadow-sm hover:shadow-md hover:border-emerald-400 transition cursor-pointer focus:outline-none">
+        <p class="text-xs font-medium text-emerald-700 uppercase tracking-wide">Clear to Sell (39m+)</p>
+        <p id="kpiClear" class="text-2xl font-bold text-emerald-800 mt-1">0</p>
+        <p id="kpiClearAsk" class="text-xs text-emerald-700 mt-1">Est. Asking: $0</p>
+      </button>
+      <button type="button" onclick="filterByCard('Payoff Reached')" id="card-Payoff Reached" class="kpi-card text-left bg-white p-4 rounded-xl border border-blue-200 bg-blue-50/40 shadow-sm hover:shadow-md hover:border-blue-400 transition cursor-pointer focus:outline-none">
+        <p class="text-xs font-medium text-blue-700 uppercase tracking-wide">Payoff Reached (36–39m)</p>
+        <p id="kpiPayoff" class="text-2xl font-bold text-blue-800 mt-1">0</p>
+        <p class="text-xs text-blue-700 mt-1">In 3-mo hold window</p>
+      </button>
+      <button type="button" onclick="filterByCard('Payoff Soon')" id="card-Payoff Soon" class="kpi-card text-left bg-white p-4 rounded-xl border border-amber-200 bg-amber-50/40 shadow-sm hover:shadow-md hover:border-amber-400 transition cursor-pointer focus:outline-none">
+        <p class="text-xs font-medium text-amber-700 uppercase tracking-wide">Payoff Soon (≤90 Days)</p>
+        <p id="kpiSoon" class="text-2xl font-bold text-amber-800 mt-1">0</p>
+        <p class="text-xs text-amber-700 mt-1">Upcoming pipeline</p>
+      </button>
+    </div>
+
+    <!-- Filters & Asset Class Pills -->
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+      <div class="flex flex-wrap items-center gap-2" id="classPills"></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <input id="searchInput" type="text" placeholder="Search asset #, model, or assignee..." oninput="renderDashboard()" class="px-3.5 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900" />
+        <select id="companyFilter" onchange="renderDashboard()" class="px-3.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+          <option value="ALL">All Companies</option>
+        </select>
+        <select id="statusFilter" onchange="renderDashboard()" class="px-3.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+          <option value="ACTIVE_ALL">All Active Statuses</option>
+          <option value="Clear to Sell">Clear to Sell</option>
+          <option value="Payoff Reached">Payoff Reached</option>
+          <option value="Payoff Soon">Payoff Soon</option>
+          <option value="Active">Active (&gt;90d to payoff)</option>
+          <option value="Sold">Sold</option>
+        </select>
+        <select id="sortSelect" onchange="renderDashboard()" class="px-3.5 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+          <option value="clear_asc">Sort: Clear-to-Sell Date (Soonest)</option>
+          <option value="asset_asc">Sort: Asset Number (Low–High)</option>
+          <option value="cost_desc">Sort: Purchase Amount (High–Low)</option>
+          <option value="purchase_desc">Sort: Purchase Date (Newest)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Chart Row -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <h2 class="text-sm font-bold text-slate-800 mb-3">Vehicles by Asset Class</h2>
+        <div class="h-56"><canvas id="classChart"></canvas></div>
+      </div>
+      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+        <h2 class="text-sm font-bold text-slate-800 mb-3">Resale Pipeline by Status</h2>
+        <div class="h-56"><canvas id="statusChart"></canvas></div>
+      </div>
+    </div>
+
+    <!-- Data Table -->
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-900 text-white text-xs uppercase tracking-wider">
+              <th class="px-3.5 py-3 font-semibold">Class</th>
+              <th class="px-3.5 py-3 font-semibold">Asset #</th>
+              <th class="px-3.5 py-3 font-semibold">Company</th>
+              <th class="px-3.5 py-3 font-semibold">Year-Make-Model</th>
+              <th class="px-3.5 py-3 font-semibold">Purchase Date</th>
+              <th class="px-3.5 py-3 font-semibold text-right">Purchase Amt</th>
+              <th class="px-3.5 py-3 font-semibold">Payoff (36m)</th>
+              <th class="px-3.5 py-3 font-semibold">Clear to Sell</th>
+              <th class="px-3.5 py-3 font-semibold text-right">Asking (50%)</th>
+              <th class="px-3.5 py-3 font-semibold text-right">Basement (40%–45%)</th>
+              <th class="px-3.5 py-3 font-semibold text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody id="fleetTableBody" class="divide-y divide-slate-200 text-xs"></tbody>
+        </table>
+      </div>
+      <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-500">
+        <span id="tableCount">Showing 0 vehicles</span>
+        <span>Managers update inventory in the locked Master_Fleet Google Sheet.</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // === CONFIGURATION ===
+    const PASSCODE = "IRSTeam"; // Change if needed
+    // Paste your deployed Google Apps Script Web App URL (doGet JSON endpoint) below:
+    const LIVE_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx6eK8e4iL8QfNt6UtaAdtj35rMPrY_cLeldDn7BgejRoMxi_MGYwKIiYdutOA6yje2bw/exec";
+
+    const INITIAL_DATA = [{"assetClass": "1000", "assetNumber": "1072", "company": "Spotterz", "vehicle": "2023 Ford Maverick A45052", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2023-06-05", "cost": 26325.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1077", "company": "Spotterz", "vehicle": "2023 Totota Corolla 040967", "assigned": "Trinity Bell", "motive": "YES", "purchaseDate": "2023-06-09", "cost": 24527.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1078", "company": "Spotterz", "vehicle": "2023 Totota Corolla 039748", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2023-06-09", "cost": 24525.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1079", "company": "Spotterz", "vehicle": "2023 Totota Corolla 009649", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2023-06-28", "cost": 23313.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1083", "company": "Spotterz", "vehicle": "2023 MAVERICK A57396", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2023-08-01", "cost": 26325.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1084", "company": "Spotterz", "vehicle": "2023 FORD MAV B00691", "assigned": "Kevin Smart", "motive": "YES", "purchaseDate": "2023-12-01", "cost": 28955.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1085", "company": "Spotterz", "vehicle": "2024 Maverick a30915", "assigned": "Shane Freyman", "motive": "YES", "purchaseDate": "2024-01-01", "cost": 27250.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1087", "company": "Spotterz", "vehicle": "2024 Maverick A17480", "assigned": "Kevin Cupp", "motive": "YES", "purchaseDate": "2024-01-30", "cost": 27250.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1088", "company": "Spotterz", "vehicle": "2024 FORD MAV A18163", "assigned": "Michael Showers", "motive": "YES", "purchaseDate": "2024-02-05", "cost": 27255.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1089", "company": "Spotterz", "vehicle": "2024 FORD MAV A19238", "assigned": "Joseph Sproull", "motive": "YES", "purchaseDate": "2024-02-08", "cost": 27250.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1090", "company": "Spotterz", "vehicle": "2024 Toyota Corolla 023502", "assigned": "Rolin Etienne", "motive": "YES", "purchaseDate": "2024-02-08", "cost": 24991.62, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1091", "company": "Spotterz", "vehicle": "2024 Toyota Corolla 023186", "assigned": "Shalia Dawson", "motive": "YES", "purchaseDate": "2024-02-19", "cost": 24991.62, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1092", "company": "Spotterz", "vehicle": "2024 Ford Maverick B57309", "assigned": "Chris Warneke", "motive": "YES", "purchaseDate": "2024-10-24", "cost": 27970.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1093", "company": "Spotterz", "vehicle": "2024 Ford Maverick B57250", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2024-11-01", "cost": 25515.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1094", "company": "Spotterz", "vehicle": "2024 Ford Maverick B57570", "assigned": "Assigned", "motive": "YES", "purchaseDate": "2024-11-01", "cost": 25515.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1095", "company": "Spotterz", "vehicle": "2024 Ford Maverick B58227", "assigned": "Rob Babe", "motive": "YES", "purchaseDate": "2024-11-15", "cost": 25515.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1096", "company": "Spotterz", "vehicle": "2024 Ford Maverick B66375", "assigned": "Andre Williams", "motive": "YES", "purchaseDate": "2024-11-22", "cost": 25515.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1098", "company": "Spotterz", "vehicle": "202 Toyota Corolla 238843", "assigned": "Jossty Torres", "motive": "YES", "purchaseDate": "2024-11-26", "cost": 24099.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1100", "company": "Spotterz", "vehicle": "2025 Toyota Corolla 239353", "assigned": "Raji Smith", "motive": "YES", "purchaseDate": "2024-11-26", "cost": 25662.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1101", "company": "Spotterz", "vehicle": "2025 Ford Maverick A15525", "assigned": "Kevin McClay", "motive": "YES", "purchaseDate": "2025-02-15", "cost": 30500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1102", "company": "Spotterz", "vehicle": "2025 Toyota Corolla 270385", "assigned": "Patrick Comerford", "motive": "YES", "purchaseDate": "2025-02-03", "cost": 23985.77, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1103", "company": "Spotterz", "vehicle": "2025 Ford Maverick Vin B63721", "assigned": "Nathan Crytzer", "motive": "YES", "purchaseDate": "2025-04-01", "cost": 28855.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1104", "company": "Spotterz", "vehicle": "2025 Ford Maverick Vin A57841", "assigned": "Matthieu Reina", "motive": "YES", "purchaseDate": "2025-04-11", "cost": 27330.75, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1105", "company": "Spotterz", "vehicle": "2025 Ford Maverick Vin A57852", "assigned": "Eric Evans", "motive": "YES", "purchaseDate": "2025-04-11", "cost": 27330.75, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1107", "company": "Spotterz", "vehicle": "2025 Ford Maverick Vin A64506", "assigned": "Dean Capra", "motive": "YES", "purchaseDate": "2025-04-11", "cost": 27330.75, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1108", "company": "Spotterz", "vehicle": "2025 Ford Maverick B04864", "assigned": "James Felder-Furniss", "motive": "YES", "purchaseDate": "2025-07-22", "cost": 30000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1110", "company": "Spotterz", "vehicle": "2025 Ford Maverick B21898", "assigned": "Skylor Ventimiglia", "motive": "YES", "purchaseDate": "2025-12-05", "cost": 32412.65, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1111", "company": "Spotterz", "vehicle": "2025 Ford Maverick B75695", "assigned": "Shawn Knox", "motive": "YES", "purchaseDate": "2025-12-05", "cost": 31516.95, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1112", "company": "Spotterz", "vehicle": "2025 Ford Maverick B21389", "assigned": "Kevin Hall", "motive": "YES", "purchaseDate": "2025-12-05", "cost": 32412.65, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1113", "company": "Spotterz", "vehicle": "2026 Ford Maverick A12017", "assigned": "Brian Gerhart", "motive": "YES", "purchaseDate": "2026-03-12", "cost": 32346.51, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1114", "company": "Spotterz", "vehicle": "2025 Ford Maverick B22817", "assigned": "Christian Cryer", "motive": "YES", "purchaseDate": "2026-03-12", "cost": 31011.51, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1115", "company": "Spotterz", "vehicle": "2025 Ford Maverick B64701", "assigned": "Tom Sconzo", "motive": "YES", "purchaseDate": "2026-03-12", "cost": 12675.91, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1116", "company": "Spotterz", "vehicle": "2026 Ford Maverick A23639", "assigned": "Michael Benner", "motive": "YES", "purchaseDate": "2026-04-16", "cost": 29401.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1117", "company": "Spotterz", "vehicle": "2026 Ford maverick A45051", "assigned": "Keenan Smith", "motive": "YES", "purchaseDate": "2026-04-16", "cost": 31186.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1118", "company": "Spotterz", "vehicle": "2026 Ford Maverick A54694", "assigned": "Nicole Wilson", "motive": "YES", "purchaseDate": "2026-04-16", "cost": 30551.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1119", "company": "Spotterz", "vehicle": "2026 Ford Maverick A59649", "assigned": "Jeffrey Young", "motive": "YES", "purchaseDate": "2026-05-21", "cost": 29566.77, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1120", "company": "Spotterz", "vehicle": "2026 Ford Maverick A76861", "assigned": "Mike Hawkins", "motive": "YES", "purchaseDate": "2026-05-21", "cost": 29577.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1121", "company": "Spotterz", "vehicle": "2026 Ford Maverick A76799", "assigned": "Jerry Willams", "motive": "YES", "purchaseDate": "2026-05-21", "cost": 29577.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1122", "company": "Spotterz", "vehicle": "2026 Ford Maverick B07393", "assigned": "Brenda Olmeda", "motive": "YES", "purchaseDate": "2026-07-14", "cost": 33691.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1123", "company": "Spotterz", "vehicle": "2026 Ford Maverick B15808", "assigned": "Robert McKinley", "motive": "NO", "purchaseDate": "2026-07-17", "cost": 31051.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1124", "company": "Spotterz", "vehicle": "2026 Ford Maverick A82879", "assigned": "David O'Brien", "motive": "YES", "purchaseDate": "2026-07-17", "cost": 31051.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1125", "company": "Spotterz", "vehicle": "2026 Ford Maverick A97438", "assigned": "Brandon Cooper", "motive": "YES", "purchaseDate": "2026-07-17", "cost": 31186.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1126", "company": "Spotterz", "vehicle": "2026 Ford Maverick xB19832", "assigned": "Shalia Dawson", "motive": "YES", "purchaseDate": "2026-09-17", "cost": 31731.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1127", "company": "Spotterz", "vehicle": "2026 Ford Maverick B42405", "assigned": "Amir Anderson", "motive": "YES", "purchaseDate": "2026-09-24", "cost": 33331.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1128", "company": "Spotterz", "vehicle": "2026 Ford Maverick B41684", "assigned": "Assigned", "motive": "NO", "purchaseDate": "2026-09-24", "cost": 33121.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1129", "company": "Spotterz", "vehicle": "2026 Ford Maverick", "assigned": "Doug Scarle", "motive": "YES", "purchaseDate": "2026-11-24", "cost": 33696.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1130", "company": "Spotterz", "vehicle": "2026 Ford Maverick", "assigned": "Chip Williams", "motive": "YES", "purchaseDate": "2026-11-24", "cost": 33426.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1131", "company": "Spotterz", "vehicle": "2027 Toyota Corolla", "assigned": "Yvette James", "motive": "nan", "purchaseDate": "2026-12-01", "cost": 25654.53, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1132", "company": "Spotterz", "vehicle": "2027 Toyota Corolla", "assigned": "L Earle", "motive": "nan", "purchaseDate": "2026-12-01", "cost": 25609.53, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1133", "company": "Spotterz", "vehicle": "2027 Toyota Corolla", "assigned": "Erik Sims", "motive": "nan", "purchaseDate": "2026-12-01", "cost": 25824.53, "soldDate": "", "actualSalePrice": null}, {"assetClass": "1000", "assetNumber": "1134", "company": "Spotterz", "vehicle": "2027 Toyota Corolla", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2026-12-01", "cost": 25609.53, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2057", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Dodge RAM 164745", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2024-03-22", "cost": 114000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2058", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Dodge RAM 224337", "assigned": "Dino Reina", "motive": "nan", "purchaseDate": "2024-05-24", "cost": 114000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2060", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F450 Superduty DRW vin A14912", "assigned": "Jeff Carty", "motive": "nan", "purchaseDate": "2024-08-09", "cost": 117500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2062", "company": "IRS PA: Philadelphia", "vehicle": "2024 RAM 4500 x224348", "assigned": "Mathieu Reina", "motive": "nan", "purchaseDate": "2024-09-09", "cost": 118000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2063", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ram 4500 x155564", "assigned": "Unassigned", "motive": "Unknown", "purchaseDate": "2024-09-16", "cost": 117145.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2064", "company": "IRS PA: Philadelphia", "vehicle": "2024 RAM 4500 x155543", "assigned": "Jahmel Berridge", "motive": "nan", "purchaseDate": "2024-09-16", "cost": 117145.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2065", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Dodge Ram 4500 x344506", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2024-11-15", "cost": 120950.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2067", "company": "IRS PA: Philadelphia", "vehicle": "2024 Dodge RAM 4500 224335", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2025-03-13", "cost": 114000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2068", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Ford F450 A40060", "assigned": "Josh Hillberry", "motive": "nan", "purchaseDate": "2025-03-27", "cost": 123500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2069", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Ford F450 Vin A40061", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2025-04-11", "cost": 123505.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2070", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F-450 A40052", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2025-05-15", "cost": 122984.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2071", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F450 A40050", "assigned": "Dorian Smith", "motive": "nan", "purchaseDate": "2025-06-03", "cost": 122984.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2072", "company": "IRS NJ: Camden", "vehicle": "2024 Ford F450 A40051", "assigned": "Anthony Sconzo", "motive": "nan", "purchaseDate": "2025-06-03", "cost": 122984.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2073", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F-450 A40055", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2025-07-14", "cost": 122984.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2074", "company": "IRS PA: Philadelphia", "vehicle": "2024 F450 A40054", "assigned": "Robert Alexander", "motive": "nan", "purchaseDate": "2025-07-14", "cost": 122984.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2075", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Ford F-450 A40062", "assigned": "Jason Jenkins", "motive": "nan", "purchaseDate": "2025-09-30", "cost": 123500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2076", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F450 A40053", "assigned": "Gerard Koch", "motive": "nan", "purchaseDate": "2025-10-28", "cost": 131647.29, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2077", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F450 A40057", "assigned": "Zach Jackson", "motive": "nan", "purchaseDate": "2025-10-28", "cost": 131647.29, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2078", "company": "IRS PA: Pittsburgh", "vehicle": "2024 Ford F450 A40063", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2025-12-12", "cost": 132194.25, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2079", "company": "IRS PA: Philadelphia", "vehicle": "2024 Ford F450 A40056", "assigned": "Zachary Brooks", "motive": "nan", "purchaseDate": "2025-12-12", "cost": 131647.28, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2080", "company": "IRS PA: Philadelphia", "vehicle": "2026 Ford F-450 A12852", "assigned": "Adison Bowers", "motive": "nan", "purchaseDate": "2026-07-14", "cost": 127165.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2081", "company": "IRS PA: Philadelphia", "vehicle": "2026 Ford F-450 A12808", "assigned": "Terelle Small", "motive": "nan", "purchaseDate": "2026-10-06", "cost": 125482.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2082", "company": "IRS PA: Pittsburgh", "vehicle": "2026 Ford F-450 A12774", "assigned": "Justin Spang", "motive": "nan", "purchaseDate": "2026-10-06", "cost": 127282.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2083", "company": "IRS PA: Philadelphia", "vehicle": "2026 Ram 4500 310783", "assigned": "Tomas Reina", "motive": "nan", "purchaseDate": "2026-10-31", "cost": 120024.81, "soldDate": "", "actualSalePrice": null}, {"assetClass": "2000", "assetNumber": "2084", "company": "IRS NJ: Camden", "vehicle": "2026 Ram 4500 310784", "assigned": "Anthony Sconzo", "motive": "nan", "purchaseDate": "2026-10-31", "cost": 120024.81, "soldDate": "", "actualSalePrice": null}, {"assetClass": "3000", "assetNumber": "3003", "company": "IRS Logistics", "vehicle": "2023 Ford Transit Key Van A33804", "assigned": "Michael Hess", "motive": "nan", "purchaseDate": "2022-12-22", "cost": 60000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "3000", "assetNumber": "3004", "company": "IRS Logistics", "vehicle": "2024 Ford Transit A13989", "assigned": "Nate Whitson", "motive": "nan", "purchaseDate": "2024-02-16", "cost": 51000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "3000", "assetNumber": "3005", "company": "IRS Logistics", "vehicle": "2026 Ford Transit A39681", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2026-01-01", "cost": 67237.29000000001, "soldDate": "", "actualSalePrice": null}, {"assetClass": "3000", "assetNumber": "3006", "company": "IRS Logistics", "vehicle": "2026 Ford Transit B19606", "assigned": "Christopher Greim", "motive": "nan", "purchaseDate": "2026-07-30", "cost": 52140.24, "soldDate": "", "actualSalePrice": null}, {"assetClass": "5000", "assetNumber": "5008", "company": "IRS Inc.", "vehicle": "2025 Acura MDX 010984", "assigned": "Jeremy Cross", "motive": "nan", "purchaseDate": "2024-10-16", "cost": 60870.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "5000", "assetNumber": "5009", "company": "IRS Inc.", "vehicle": "2014 Ford E350 van 810349", "assigned": "Jeremy Cross", "motive": "nan", "purchaseDate": "2025-08-19", "cost": 19627.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "5000", "assetNumber": "5010", "company": "IRS Inc.", "vehicle": "2026 Land Rover Defender 612121", "assigned": "Jeremy Cross", "motive": "nan", "purchaseDate": "2026-04-01", "cost": 123088.41, "soldDate": "", "actualSalePrice": null}, {"assetClass": "5000", "assetNumber": "5011", "company": "IRS Inc.", "vehicle": "2022 Lucid Air x003735", "assigned": "Rick", "motive": "nan", "purchaseDate": "2026-08-26", "cost": 53362.88, "soldDate": "", "actualSalePrice": null}, {"assetClass": "5000", "assetNumber": "5012", "company": "IRS Inc.", "vehicle": "2027 GMC Yukon", "assigned": "Jeremy Cross", "motive": "nan", "purchaseDate": "2026-12-09", "cost": 82167.94, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6014", "company": "IRS PA: Pittsburgh", "vehicle": "2024 International Tractor 776837", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2024-01-22", "cost": 136785.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6015", "company": "IRS Logistics", "vehicle": "2024 HINO T50126", "assigned": "Harry Albright", "motive": "nan", "purchaseDate": "2024-04-04", "cost": 133000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6016", "company": "IRS Logistics", "vehicle": "2025 Kenworth Tractor 127955", "assigned": "Chris Williams", "motive": "nan", "purchaseDate": "2024-04-02", "cost": 169950.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6018", "company": "IRS Logistics", "vehicle": "2024 Kenworth Tractor 378108", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2024-04-30", "cost": 208900.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6019", "company": "IRS PA: Philadelphia", "vehicle": "2025 Hino Model FA Flatbed T50490", "assigned": "Edgard Camacho", "motive": "nan", "purchaseDate": "2024-07-18", "cost": 131500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6020", "company": "IRS Logistics", "vehicle": "2025 Kenworth T800 173792", "assigned": "Will Batts", "motive": "nan", "purchaseDate": "2024-09-04", "cost": 173650.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6021", "company": "IRS Logistics", "vehicle": "2025 Cottrell trailer EZ-5307 VIN 144601", "assigned": "Will Batts", "motive": "nan", "purchaseDate": "2024-10-16", "cost": 114341.01, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6022", "company": "IRS Logistics", "vehicle": "2025 Freightliner Carrier VIN VU5191", "assigned": "John Olmeda", "motive": "nan", "purchaseDate": "2024-10-16", "cost": 216425.59, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6023", "company": "IRS Logistics", "vehicle": "2025 Freightliner Carrier VIN VU5192", "assigned": "Donte White", "motive": "nan", "purchaseDate": "2024-10-16", "cost": 216425.59, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6024", "company": "IRS PA: Pittsburgh", "vehicle": "2025 International MV796194", "assigned": "Raymond Jerome", "motive": "nan", "purchaseDate": "2025-07-15", "cost": 127500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6025", "company": "IRS Logistics", "vehicle": "2026 Peterbilt 785299", "assigned": "Dave Schreckengost", "motive": "nan", "purchaseDate": "2025-10-10", "cost": 183356.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6026", "company": "IRS Logistics", "vehicle": "2026 Cottrell 273701", "assigned": "Chris Williams", "motive": "nan", "purchaseDate": "2025-12-01", "cost": 159704.73, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6027", "company": "IRS Logistics", "vehicle": "2026 Cottrell 273501", "assigned": "Will Batts", "motive": "nan", "purchaseDate": "2025-12-01", "cost": 159704.72, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6028", "company": "IRS Logistics", "vehicle": "2026 Freightliner M2 WU6471", "assigned": "Frank Monaco", "motive": "nan", "purchaseDate": "2025-12-01", "cost": 227827.96, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6029", "company": "IRS Logistics", "vehicle": "2026 Freighliner M2 WU6472", "assigned": "Rick Atwood", "motive": "nan", "purchaseDate": "2026-01-01", "cost": null, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6030", "company": "IRS NJ: Camden", "vehicle": "2025 International MV607 329938", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2026-01-01", "cost": 125271.25, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6031", "company": "IRS PA: Pittsburgh", "vehicle": "2025 International MV 796192", "assigned": "Robert Field", "motive": "nan", "purchaseDate": "2026-02-26", "cost": 127500.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "6000", "assetNumber": "6032", "company": "IRS Logistics", "vehicle": "2026 International MV607", "assigned": "Kyle Lyndes", "motive": "nan", "purchaseDate": "2026-10-06", "cost": 131698.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "8000", "assetNumber": "8000", "company": "IRS PA: Philadelphia", "vehicle": "2026 International MV607 684995", "assigned": "Ryan Richardson", "motive": "nan", "purchaseDate": "2026-06-02", "cost": 125798.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "8000", "assetNumber": "8001", "company": "IRS PA: Philadelphia", "vehicle": "2026 International MV607 683158", "assigned": "Tyrone Watkins", "motive": "nan", "purchaseDate": "2026-06-02", "cost": 126298.21, "soldDate": "", "actualSalePrice": null}, {"assetClass": "8000", "assetNumber": "8002", "company": "IRS PA: Philadelphia", "vehicle": "2025 International MV 148813", "assigned": "John Werts", "motive": "nan", "purchaseDate": "2026-08-18", "cost": 125000.0, "soldDate": "", "actualSalePrice": null}, {"assetClass": "8000", "assetNumber": "8003", "company": "IRS PA: Philadelphia", "vehicle": "2027 International MV607", "assigned": "Assigned", "motive": "nan", "purchaseDate": "2026-12-08", "cost": 138087.21, "soldDate": "", "actualSalePrice": null}];
+    let rawFleet = [...INITIAL_DATA];
+    let selectedClass = "ALL";
+    let classChartObj = null;
+    let statusChartObj = null;
+
+    // Passcode Gate
+    function unlockApp() {
+      const val = document.getElementById("passInput").value;
+      if (val === PASSCODE) {
+        document.getElementById("authGate").classList.add("hidden");
+        document.getElementById("mainApp").classList.remove("hidden");
+        initApp();
+      } else {
+        document.getElementById("authErr").classList.remove("hidden");
+      }
+    }
+    document.getElementById("passInput").addEventListener("keypress", (e) => {
+      if (e.key === "Enter") unlockApp();
+    });
+
+    function addMonths(dateStr, months) {
+      if (!dateStr) return null;
+      const parts = dateStr.split("-");
+      if (parts.length !== 3) return null;
+      const d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      d.setMonth(d.getMonth() + months);
+      return d;
+    }
+
+    function fmtDate(d) {
+      if (!d || isNaN(d.getTime())) return "—";
+      return d.toISOString().slice(0, 10);
+    }
+
+    function fmtMoney(n) {
+      if (n === null || n === undefined || isNaN(n)) return "Missing";
+      return "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+    }
+
+    function computeRow(item) {
+      const payoffDate = addMonths(item.purchaseDate, 36);
+      const clearDate = addMonths(item.purchaseDate, 39);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      let status = "Active";
+      if (item.soldDate && String(item.soldDate).trim() !== "") {
+        status = "Sold";
+      } else if (clearDate && today >= clearDate) {
+        status = "Clear to Sell";
+      } else if (payoffDate && today >= payoffDate) {
+        status = "Payoff Reached";
+      } else if (payoffDate && (payoffDate - today) / (1000 * 60 * 60 * 24) <= 90) {
+        status = "Payoff Soon";
+      }
+
+      const cost = (item.cost !== null && item.cost !== "" && !isNaN(Number(item.cost))) ? Number(item.cost) : null;
+      return {
+        ...item,
+        cost,
+        payoffDate,
+        clearDate,
+        asking: cost !== null ? cost * 0.50 : null,
+        baseLow: cost !== null ? cost * 0.40 : null,
+        baseHigh: cost !== null ? cost * 0.45 : null,
+        status
+      };
+    }
+
+    function populateFilters() {
+      const classes = [...new Set(rawFleet.map(r => r.assetClass || String(r.assetNumber || "").charAt(0) + "000"))].filter(Boolean).sort();
+      const pillBox = document.getElementById("classPills");
+      pillBox.innerHTML = `<button onclick="setClass('ALL')" class="class-pill ${selectedClass === 'ALL' ? 'active' : ''} px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold transition">All Classes</button>` +
+        classes.map(c => `<button onclick="setClass('${c}')" class="class-pill ${selectedClass === c ? 'active' : ''} px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold transition">Class ${c}</button>`).join("");
+
+      const companies = [...new Set(rawFleet.map(r => r.company))].filter(Boolean).sort();
+      const compSel = document.getElementById("companyFilter");
+      const current = compSel.value;
+      compSel.innerHTML = `<option value="ALL">All Companies</option>` + companies.map(c => `<option value="${c}">${c}</option>`).join("");
+      if (companies.includes(current)) compSel.value = current;
+    }
+
+    function setClass(c) {
+      selectedClass = c;
+      populateFilters();
+      renderDashboard();
+    }
+
+    function getFilteredData() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const comp = document.getElementById("companyFilter").value;
+      const st = document.getElementById("statusFilter").value;
+      const sortBy = document.getElementById("sortSelect").value;
+
+      let rows = rawFleet.map(computeRow).filter(r => {
+        const rClass = r.assetClass || (String(r.assetNumber || "").charAt(0) + "000");
+        if (selectedClass !== "ALL" && rClass !== selectedClass) return false;
+        if (comp !== "ALL" && r.company !== comp) return false;
+        if (st === "ACTIVE_ALL" && r.status === "Sold") return false;
+        else if (st !== "ACTIVE_ALL" && r.status !== st) return false;
+        if (q) {
+          const hay = `${r.assetNumber} ${r.vehicle} ${r.company} ${r.assigned}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      rows.sort((a, b) => {
+        if (sortBy === "clear_asc") return (a.clearDate || new Date(9999,0,1)) - (b.clearDate || new Date(9999,0,1));
+        if (sortBy === "asset_asc") return Number(a.assetNumber) - Number(b.assetNumber);
+        if (sortBy === "cost_desc") return (b.cost || 0) - (a.cost || 0);
+        if (sortBy === "purchase_desc") return (b.purchaseDate || "").localeCompare(a.purchaseDate || "");
+        return 0;
+      });
+      return rows;
+    }
+
+    function statusBadge(status) {
+      if (status === "Clear to Sell") return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">Clear to Sell</span>`;
+      if (status === "Payoff Reached") return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800">Payoff Reached</span>`;
+      if (status === "Payoff Soon") return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">Payoff Soon</span>`;
+      if (status === "Sold") return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-600">Sold</span>`;
+      return `<span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700">Active</span>`;
+    }
+
+    function renderCharts(rows) {
+      const classCounts = {};
+      const statusCounts = { "Clear to Sell": 0, "Payoff Reached": 0, "Payoff Soon": 0, "Active": 0 };
+      rows.forEach(r => {
+        const c = r.assetClass || (String(r.assetNumber || "").charAt(0) + "000");
+        classCounts[c] = (classCounts[c] || 0) + 1;
+        if (statusCounts[r.status] !== undefined) statusCounts[r.status]++;
+      });
+
+      const cLabels = Object.keys(classCounts).sort();
+      const cVals = cLabels.map(k => classCounts[k]);
+
+      if (classChartObj) classChartObj.destroy();
+      classChartObj = new Chart(document.getElementById("classChart"), {
+        type: "bar",
+        data: {
+          labels: cLabels.map(c => "Class " + c),
+          datasets: [{ label: "Vehicles", data: cVals, backgroundColor: "#0f172a", borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      if (statusChartObj) statusChartObj.destroy();
+      statusChartObj = new Chart(document.getElementById("statusChart"), {
+        type: "doughnut",
+        data: {
+          labels: Object.keys(statusCounts),
+          datasets: [{
+            data: Object.values(statusCounts),
+            backgroundColor: ["#10b981", "#3b82f6", "#f59e0b", "#cbd5e1"]
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "right" } } }
+      });
+    }
+
+    function filterByCard(statusVal) {
+      const sel = document.getElementById("statusFilter");
+      if (sel.value === statusVal && statusVal !== "ACTIVE_ALL") {
+        sel.value = "ACTIVE_ALL";
+      } else {
+        sel.value = statusVal;
+      }
+      renderDashboard();
+    }
+
+    function updateActiveCardUI() {
+      const current = document.getElementById("statusFilter").value;
+      const ringMap = {
+        "ACTIVE_ALL": "ring-2 ring-slate-900 border-slate-900",
+        "Clear to Sell": "ring-2 ring-emerald-600 border-emerald-600",
+        "Payoff Reached": "ring-2 ring-blue-600 border-blue-600",
+        "Payoff Soon": "ring-2 ring-amber-500 border-amber-500"
+      };
+      Object.keys(ringMap).forEach(k => {
+        const el = document.getElementById("card-" + k);
+        if (!el) return;
+        const classes = ringMap[k].split(" ");
+        if (current === k) {
+          el.classList.add(...classes);
+        } else {
+          el.classList.remove(...classes);
+        }
+      });
+    }
+
+    function getBaseFilteredData() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const comp = document.getElementById("companyFilter").value;
+      return rawFleet.map(computeRow).filter(r => {
+        const rClass = r.assetClass || (String(r.assetNumber || "").charAt(0) + "000");
+        if (selectedClass !== "ALL" && rClass !== selectedClass) return false;
+        if (comp !== "ALL" && r.company !== comp) return false;
+        if (r.status === "Sold") return false;
+        if (q) {
+          const hay = `${r.assetNumber} ${r.vehicle} ${r.company} ${r.assigned}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderDashboard() {
+      const baseRows = getBaseFilteredData();
+      const rows = getFilteredData();
+      const totalCost = baseRows.reduce((s, r) => s + (r.cost || 0), 0);
+      const clearRows = baseRows.filter(r => r.status === "Clear to Sell");
+      const clearAsk = clearRows.reduce((s, r) => s + (r.asking || 0), 0);
+      const payoffRows = baseRows.filter(r => r.status === "Payoff Reached");
+      const soonRows = baseRows.filter(r => r.status === "Payoff Soon");
+
+      document.getElementById("kpiTotal").textContent = baseRows.length;
+      document.getElementById("kpiCostTotal").textContent = "Total Cost: " + fmtMoney(totalCost);
+      document.getElementById("kpiClear").textContent = clearRows.length;
+      document.getElementById("kpiClearAsk").textContent = "Est. Asking: " + fmtMoney(clearAsk);
+      document.getElementById("kpiPayoff").textContent = payoffRows.length;
+      document.getElementById("kpiSoon").textContent = soonRows.length;
+      updateActiveCardUI();
+
+      const tbody = document.getElementById("fleetTableBody");
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="11" class="px-4 py-8 text-center text-slate-500">No vehicles match the current filters.</td></tr>`;
+      } else {
+        tbody.innerHTML = rows.map(r => `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="px-3.5 py-2.5 font-semibold text-slate-600">${r.assetClass || (String(r.assetNumber).charAt(0)+"000")}</td>
+            <td class="px-3.5 py-2.5 font-bold text-slate-900">${r.assetNumber}</td>
+            <td class="px-3.5 py-2.5 text-slate-700">${r.company}</td>
+            <td class="px-3.5 py-2.5 text-slate-800">${r.vehicle}</td>
+            <td class="px-3.5 py-2.5 text-slate-600">${r.purchaseDate || "—"}</td>
+            <td class="px-3.5 py-2.5 text-right font-medium text-slate-900">${fmtMoney(r.cost)}</td>
+            <td class="px-3.5 py-2.5 text-slate-600">${fmtDate(r.payoffDate)}</td>
+            <td class="px-3.5 py-2.5 font-medium text-slate-800">${fmtDate(r.clearDate)}</td>
+            <td class="px-3.5 py-2.5 text-right font-semibold text-slate-900">${fmtMoney(r.asking)}</td>
+            <td class="px-3.5 py-2.5 text-right text-slate-600">${r.cost !== null ? fmtMoney(r.baseLow) + " – " + fmtMoney(r.baseHigh) : "Missing"}</td>
+            <td class="px-3.5 py-2.5 text-center">${statusBadge(r.status)}</td>
+          </tr>
+        `).join("");
+      }
+      document.getElementById("tableCount").textContent = `Showing ${rows.length} vehicle${rows.length === 1 ? "" : "s"}`;
+      renderCharts(rows);
+    }
+
+    async function refreshLiveSheet() {
+      if (!LIVE_APPS_SCRIPT_URL) {
+        alert("To enable live Google Sheets syncing, paste your deployed Apps Script Web App URL into LIVE_APPS_SCRIPT_URL inside this HTML file.");
+        return;
+      }
+      try {
+        const res = await fetch(LIVE_APPS_SCRIPT_URL);
+        const data = await res.json();
+        if (Array.isArray(data) && data.length) {
+          rawFleet = data;
+          document.getElementById("dataSourceBadge").textContent = `Live Sheet: ${rawFleet.length} Vehicles`;
+          document.getElementById("dataSourceBadge").className = "px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200";
+          populateFilters();
+          renderDashboard();
+        }
+      } catch (err) {
+        alert("Could not reach live Google Sheet endpoint. Check your Apps Script deployment URL and permissions.");
+      }
+    }
+
+    function exportCSV() {
+      const rows = getFilteredData();
+      const headers = ["Asset Class","Asset Number","Company","Year-Make-Model","Assigned To","Purchase Date","Purchase Amount","Payoff Date","Clear to Sell Date","Asking Price (50%)","Basement Low (40%)","Basement High (45%)","Status"];
+      const lines = [headers.join(",")];
+      rows.forEach(r => {
+        const vals = [
+          r.assetClass, r.assetNumber, `"${(r.company||"").replace(/"/g,'""')}"`,
+          `"${(r.vehicle||"").replace(/"/g,'""')}"`, `"${(r.assigned||"").replace(/"/g,'""')}"`,
+          r.purchaseDate || "", r.cost ?? "", fmtDate(r.payoffDate), fmtDate(r.clearDate),
+          r.asking ?? "", r.baseLow ?? "", r.baseHigh ?? "", r.status
+        ];
+        lines.push(vals.join(","));
+      });
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "IRS_Fleet_Filtered.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function initApp() {
+      populateFilters();
+      renderDashboard();
+      if (LIVE_APPS_SCRIPT_URL) refreshLiveSheet();
+    }
+  </script>
+</body>
+</html>
